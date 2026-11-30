@@ -1,38 +1,81 @@
 name: Dependency security checks
 
 on:
+  workflow_dispatch:
   pull_request:
     branches:
       - main
   push:
     branches:
       - main
-      - security/dependency-fixes
+      - security/remediate-all-dependencies
     paths:
       - "package.json"
       - "package-lock.json"
+      - "chatbot-backend/package.json"
+      - "chatbot-backend/package-lock.json"
+      - "chatbot-backend/**"
       - "client/src/**"
       - ".github/workflows/dependency-security-update.yml"
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: dependency-security-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  verify:
+  remediate-and-verify:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+          persist-credentials: true
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - name: Install locked dependencies
+
+      - name: Apply non-breaking root dependency security updates
+        run: npm audit fix --package-lock-only --ignore-scripts
+
+      - name: Generate backend lockfile and apply non-breaking security updates
+        working-directory: chatbot-backend
+        run: |
+          npm install --package-lock-only --ignore-scripts
+          npm audit fix --package-lock-only --ignore-scripts
+
+      - name: Commit updated lockfiles to this branch
+        run: |
+          if ! git diff --quiet -- package-lock.json chatbot-backend/package-lock.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add package-lock.json chatbot-backend/package-lock.json
+            git commit -m "fix: remediate vulnerable npm dependencies"
+            git push
+          fi
+
+      - name: Install root dependencies from lockfile
         run: npm ci
-      - name: Build production bundle
+
+      - name: Build production frontend
         run: npm run build
+
       - name: TypeScript check
         run: npm run check
-      - name: Report remaining dependency advisories
-        run: npm audit || true
+
+      - name: Fail on remaining root dependency vulnerabilities
+        run: npm audit --audit-level=low
+
+      - name: Install backend dependencies from lockfile
+        working-directory: chatbot-backend
+        run: npm ci --ignore-scripts
+
+      - name: Fail on remaining backend dependency vulnerabilities
+        working-directory: chatbot-backend
+        run: npm audit --audit-level=low
