@@ -37,8 +37,14 @@ export default function DailyVisitorGraph() {
       return () => { target.remove(); setHost(null); };
     };
     const cleanup = findTarget();
-    const observer = cleanup ? undefined : new MutationObserver(() => { const found = findTarget(); if (found) observer.disconnect(); });
-    observer?.observe(document.body, { childList: true, subtree: true });
+    let observer: MutationObserver | undefined;
+    if (!cleanup) {
+      observer = new MutationObserver(() => {
+        const found = findTarget();
+        if (found) observer?.disconnect();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
     return () => { observer?.disconnect(); cleanup?.(); };
   }, []);
 
