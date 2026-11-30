@@ -17,7 +17,7 @@ app.use(
   cors({
     origin: function (origin, callback) {
       if (!origin) return callback(null, true);
-      if (allowedOrigins.length === 0 || allowedOrigins.includes(origin) || /^https:\/\/(www\\.)?ezzouini\\.com$/i.test(origin)) {
+      if (allowedOrigins.length === 0 || allowedOrigins.includes(origin) || /^https:\/\/(www\.)?ezzouini\.com$/i.test(origin)) {
         return callback(null, true);
       }
       return callback(new Error('Not allowed by CORS'));
@@ -136,8 +136,10 @@ function parseCookies(header) {
   return cookies;
 }
 
-function parseCookies(header) {\n  const cookies = {};\n  for (const part of (header || '').split(';')) {\n    const [key, ...value] = part.trim().split('=');\n    if (key) cookies[key] = decodeURIComponent(value.join('='));\n  }\n  return cookies;\n}\n\nfunction isAdminAuthenticated(req) {
+function isAdminAuthenticated(req) {
   if (!ADMIN_USERNAME || !ADMIN_PASSWORD || !SESSION_SECRET) return false;
+  const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+  if (safeEqual(bearer, makeAdminToken())) return true;
   const cookies = parseCookies(req.headers.cookie);
   const raw = cookies.admin_session || '';
   const [username, signature] = raw.split('.');
