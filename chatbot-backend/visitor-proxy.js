@@ -177,7 +177,15 @@ app.use(async (req, res) => {
     res.status(response.status);
     response.headers.forEach((value, key) => res.setHeader(key, value));
     res.send(Buffer.from(await response.arrayBuffer()));
-  } catch (err) { console.error('Backend proxy error:', err); res.status(502).json({ error: 'Backend service unavailable.' }); }
+  } catch (err) {
+    console.error('Backend proxy error:', {
+      message: err.message,
+      cause: err.cause?.message,
+      code: err.cause?.code,
+      stack: err.stack
+    });
+    res.status(502).json({ error: 'Backend service unavailable.' });
+  }
 });
 
 async function start() {
