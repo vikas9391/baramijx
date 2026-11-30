@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactElement } from 'react';
 
 /**
  * Program Page
@@ -82,7 +82,7 @@ function IconEmployment({ className = '' }: { className?: string }) {
   );
 }
 
-const ICONS: Record<CategoryId, (props: { className?: string }) => JSX.Element> = {
+const ICONS: Record<CategoryId, (props: { className?: string }) => ReactElement> = {
   health: IconHealth,
   infrastructure: IconInfrastructure,
   education: IconEducation,
