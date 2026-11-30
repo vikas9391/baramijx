@@ -78,6 +78,10 @@
     "typescript": "5.6.3",
     "vite": "^7.1.7",
     "vite-plugin-manus-runtime": "^0.0.58",
-    "vitest": "^2.1.4"
+    "vitest": "^3.2.6"
+  },
+  "overrides": {
+    "dompurify": "3.4.17",
+    "tinypool": "2.1.2"
   }
 }
