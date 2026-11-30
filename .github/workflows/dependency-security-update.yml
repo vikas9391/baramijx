@@ -8,6 +8,8 @@ on:
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/dependency-security-update.yml"
+      - "client/src/components/DailyVisitorGraph.tsx"
+      - "client/src/pages/Program.tsx"
 
 permissions:
   contents: write
@@ -43,4 +45,5 @@ jobs:
       - name: TypeScript check
         run: npm run check
       - name: Report remaining dependency advisories
-        run: npm audit --omit=dev || true
+        if: always()
+        run: npm audit || true
