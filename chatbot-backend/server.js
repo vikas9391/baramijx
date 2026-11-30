@@ -17,7 +17,7 @@ app.use(
   cors({
     origin: function (origin, callback) {
       if (!origin) return callback(null, true);
-      if (allowedOrigins.length === 0 || allowedOrigins.includes(origin)) {
+      if (allowedOrigins.length === 0 || allowedOrigins.includes(origin) || /^https:\/\/(www\\.)?ezzouini\\.com$/i.test(origin)) {
         return callback(null, true);
       }
       return callback(new Error('Not allowed by CORS'));
@@ -94,6 +94,22 @@ async function initDatabase() {
       ON problem_reports(status);
   `);
 
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS visitor_counter (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      actual_visits BIGINT NOT NULL DEFAULT 0,
+      display_offset BIGINT NOT NULL DEFAULT 0,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    INSERT INTO visitor_counter (id, actual_visits, display_offset)
+    VALUES (1, 0, 0)
+    ON CONFLICT (id) DO NOTHING;
+    CREATE TABLE IF NOT EXISTS visitor_daily (
+      visit_date DATE PRIMARY KEY,
+      visits BIGINT NOT NULL DEFAULT 0
+    );
+  `);
+
   console.log('PostgreSQL database initialized.');
 }
 
@@ -120,7 +136,7 @@ function parseCookies(header) {
   return cookies;
 }
 
-function isAdminAuthenticated(req) {
+function parseCookies(header) {\n  const cookies = {};\n  for (const part of (header || '').split(';')) {\n    const [key, ...value] = part.trim().split('=');\n    if (key) cookies[key] = decodeURIComponent(value.join('='));\n  }\n  return cookies;\n}\n\nfunction isAdminAuthenticated(req) {
   if (!ADMIN_USERNAME || !ADMIN_PASSWORD || !SESSION_SECRET) return false;
   const cookies = parseCookies(req.headers.cookie);
   const raw = cookies.admin_session || '';
@@ -180,6 +196,113 @@ Program pillars:
 Other regions covered: Mhamid & Massira (urban) — social/health services, road rehab, vocational centers.
 Candidate also has a personal interest in chess, theater, and believes in proximity politics (close to citizens).
 `;
+
+
+
+// ---- Visitor counter (served by this same process; no localhost proxy) ----
+app.post('/api/visitor/visit', async (req, res) => {
+  try {
+    if (!pool) return res.status(503).json({ error: 'Database is not configured.' });
+    const result = await pool.query(`
+      WITH counter AS (
+        UPDATE visitor_counter
+        SET actual_visits = actual_visits + 1, updated_at = NOW()
+        WHERE id = 1
+        RETURNING actual_visits, actual_visits + display_offset AS displayed_visits
+      ), daily AS (
+        INSERT INTO visitor_daily (visit_date, visits)
+        VALUES (CURRENT_DATE, 1)
+        ON CONFLICT (visit_date) DO UPDATE SET visits = visitor_daily.visits + 1
+        RETURNING visits
+      )
+      SELECT counter.actual_visits, counter.displayed_visits FROM counter
+    `);
+    res.json({ visits: result.rows[0].displayed_visits });
+  } catch (err) {
+    console.error('Visitor counter error:', err);
+    res.status(500).json({ error: 'Unable to update visitor counter.' });
+  }
+});
+
+app.get('/api/visitor/count', async (req, res) => {
+  try {
+    if (!pool) return res.status(503).json({ error: 'Database is not configured.' });
+    const result = await pool.query(`SELECT actual_visits + display_offset AS displayed_visits FROM visitor_counter WHERE id = 1`);
+    res.json({ visits: result.rows[0]?.displayed_visits ?? 0 });
+  } catch (err) {
+    console.error('Visitor count error:', err);
+    res.status(500).json({ error: 'Unable to load visitor counter.' });
+  }
+});
+
+app.get('/api/admin/visitors', requireAdmin, async (req, res) => {
+  try {
+    if (!pool) return res.status(503).json({ error: 'Database is not configured.' });
+    const result = await pool.query(`SELECT actual_visits, display_offset, actual_visits + display_offset AS displayed_visits, updated_at FROM visitor_counter WHERE id = 1`);
+    res.json(result.rows[0]);
+  } catch (err) {
+    console.error('Admin visitor counter error:', err);
+    res.status(500).json({ error: 'Unable to load visitor counter.' });
+  }
+});
+
+app.get('/api/admin/visitors/daily', requireAdmin, async (req, res) => {
+  try {
+    if (!pool) return res.status(503).json({ error: 'Database is not configured.' });
+    const now = new Date();
+    const currentYear = now.getUTCFullYear();
+    const currentMonth = now.getUTCMonth() + 1;
+    const requestedYear = Number(req.query.year) || currentYear;
+    const requestedMonth = Number(req.query.month) || currentMonth;
+    if (!Number.isInteger(requestedYear) || !Number.isInteger(requestedMonth) || requestedMonth < 1 || requestedMonth > 12) {
+      return res.status(400).json({ error: 'Invalid month or year.' });
+    }
+    if (requestedYear > currentYear || (requestedYear === currentYear && requestedMonth > currentMonth)) {
+      return res.status(400).json({ error: 'Future months are not available.' });
+    }
+    const result = await pool.query(`
+      WITH tracking AS (
+        SELECT COALESCE(MIN(visit_date), make_date($1::int, $2::int, 1)) AS start_date
+        FROM visitor_daily
+      )
+      SELECT TO_CHAR(day, 'YYYY-MM-DD') AS date,
+        COALESCE(v.visits, 0)::text AS visitors,
+        TO_CHAR(tracking.start_date, 'YYYY-MM-DD') AS start_date
+      FROM tracking
+      CROSS JOIN LATERAL generate_series(
+        GREATEST(make_date($1::int, $2::int, 1), tracking.start_date),
+        LEAST((make_date($1::int, $2::int, 1) + INTERVAL '1 month - 1 day')::date, CURRENT_DATE),
+        interval '1 day'
+      ) AS day
+      LEFT JOIN visitor_daily v ON v.visit_date = day::date
+      ORDER BY day ASC
+    `, [requestedYear, requestedMonth]);
+    const startDate = result.rows[0]?.start_date || `${currentYear}-${String(currentMonth).padStart(2, '0')}-01`;
+    res.json({ year: requestedYear, month: requestedMonth, start_date: startDate, days: result.rows.map(({ date, visitors }) => ({ date, visitors })) });
+  } catch (err) {
+    console.error('Daily visitor graph error:', err);
+    res.status(500).json({ error: 'Unable to load daily visitor data.' });
+  }
+});
+
+async function updateDisplayedVisitorCount(req, res) {
+  try {
+    if (!pool) return res.status(503).json({ error: 'Database is not configured.' });
+    const desired = Number(req.body?.displayed_visits);
+    if (!Number.isSafeInteger(desired) || desired < 0) {
+      return res.status(400).json({ error: 'Displayed visitor count must be a non-negative whole number.' });
+    }
+    const result = await pool.query(`UPDATE visitor_counter SET display_offset = $1 - actual_visits, updated_at = NOW() WHERE id = 1 RETURNING actual_visits, display_offset, actual_visits + display_offset AS displayed_visits, updated_at`, [desired]);
+    if (!result.rows[0]) return res.status(404).json({ error: 'Visitor counter is not initialized.' });
+    res.json(result.rows[0]);
+  } catch (err) {
+    console.error('Admin visitor counter update error:', err);
+    res.status(500).json({ error: 'Unable to update visitor counter.' });
+  }
+}
+
+app.patch('/api/admin/visitors', requireAdmin, updateDisplayedVisitorCount);
+app.post('/api/admin/visitors', requireAdmin, updateDisplayedVisitorCount);
 
 // ---- Public chatbot ----
 app.post('/api/chat', async (req, res) => {
@@ -293,9 +416,9 @@ app.post('/api/admin/login', (req, res) => {
 
   res.setHeader(
     'Set-Cookie',
-    `admin_session=${encodeURIComponent(`${ADMIN_USERNAME}.${makeAdminToken()}`)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=28800`
+    `admin_session=${encodeURIComponent(`${ADMIN_USERNAME}.${makeAdminToken()}`)}; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=28800`
   );
-  return res.json({ success: true });
+  return res.json({ success: true, admin_token: makeAdminToken() });
 });
 
 app.post('/api/admin/logout', requireAdmin, (req, res) => {
