@@ -35,6 +35,6 @@ body:has(form input[autocomplete="username"]) form input::placeholder {
 }
 
 body:has(form input[autocomplete="username"]) form button[type="submit"] {
-  color: #0f1419 !important;
-  -webkit-text-fill-color: #0f1419 !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
 }
